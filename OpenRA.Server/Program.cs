@@ -91,7 +91,7 @@ namespace OpenRA.Server
 			WriteLineWithTimeStamp($"Starting dedicated server for mod: {modID}");
 
 			// Remember whether a map was explicitly specified at launch.
-			// If yes, always restore that map on restart instead of the last played one.
+			// If yes, never replace it with the last played one.
 			var initialMap = settings.Map;
 
 			while (true)
@@ -112,14 +112,16 @@ namespace OpenRA.Server
 					{
 						WriteLineWithTimeStamp("No one is playing, shutting down...");
 
-						// If no map was specified at launch, preserve the last used map so the
-						// next instance starts on the same map. If a map was specified at launch,
-						// always revert to that one.
-						if (string.IsNullOrEmpty(initialMap))
+						// If enabled and no map was specified at launch, preserve the last played
+						// map so that the next instance starts on it.
+						if (settings.RememberLastMap && string.IsNullOrEmpty(initialMap))
 						{
-							var lastMap = server.LobbyInfo.GlobalSettings.Map;
-							if (!string.IsNullOrEmpty(lastMap))
-								settings.Map = lastMap;
+							lock (server.LobbyInfoLock)
+							{
+								var lastMap = server.LobbyInfo.GlobalSettings.Map;
+								if (!string.IsNullOrEmpty(lastMap))
+									settings.Map = lastMap;
+							}
 						}
 
 						server.Shutdown();

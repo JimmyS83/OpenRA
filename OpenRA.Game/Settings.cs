@@ -115,6 +115,10 @@ namespace OpenRA
 		[Desc("Starts the game with a default map. Input as hash that can be obtained by the utility.")]
 		public string Map = null;
 
+		[Desc("For dedicated servers only, restart on the last played map instead of the initially chosen one. " +
+			"Ignored if Map is set.")]
+		public bool RememberLastMap = false;
+
 		[Desc("Takes a comma separated list of IP addresses that are not allowed to join.")]
 		public FrozenSet<string> Ban = [];
 

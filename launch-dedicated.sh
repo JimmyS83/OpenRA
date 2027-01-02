@@ -13,6 +13,7 @@ ENGINEDIR=$(dirname "$0")
 Name="${Name:-"Dedicated Server"}"
 Mod="${Mod:-"ra"}"
 Map="${Map:-""}"
+RememberLastMap="${RememberLastMap:-"False"}"
 ListenPort="${ListenPort:-"1234"}"
 AdvertiseOnline="${AdvertiseOnline:-"True"}"
 AdvertiseOnLocalNetwork="${AdvertiseOnLocalNetwork:-"True"}"
@@ -37,6 +38,7 @@ while true; do
      dotnet "${ENGINEDIR}/bin/OpenRA.Server.dll" Engine.EngineDir=".." Game.Mod="$Mod" \
      Server.Name="$Name" \
      Server.Map="$Map" \
+     Server.RememberLastMap="$RememberLastMap" \
      Server.ListenPort="$ListenPort" \
      Server.AdvertiseOnline="$AdvertiseOnline" \
      Server.AdvertiseOnLocalNetwork="$AdvertiseOnLocalNetwork" \
