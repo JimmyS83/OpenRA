@@ -14,6 +14,9 @@ using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using OpenRA.Mods.Common.Traits;
 using OpenRA.Mods.Common.Widgets.Logic;
@@ -164,6 +167,9 @@ namespace OpenRA.Mods.Common.Server
 		const string AdminAuthWrong = "notification-admin-auth-wrong";
 
 		[FluentReference]
+		const string AdminAuthLocked = "notification-admin-auth-locked";
+
+		[FluentReference]
 		const string AdminAuthAlready = "notification-admin-auth-already";
 
 		[FluentReference]
@@ -183,6 +189,9 @@ namespace OpenRA.Mods.Common.Server
 
 		[FluentReference]
 		const string AdminGrantAlready = "notification-admin-grant-already";
+
+		const int AdminAuthMaxFailures = 5;
+		const int AdminAuthLockoutMilliseconds = 5 * 60 * 1000;
 
 		readonly IDictionary<string, Func<S, Connection, Session.Client, string, bool>> commandHandlers =
 			new Dictionary<string, Func<S, Connection, Session.Client, string, bool>>
@@ -246,7 +255,9 @@ namespace OpenRA.Mods.Common.Server
 
 				if (server.State == ServerState.GameStarted)
 				{
-					server.SendFluentMessageTo(conn, StateUnchangedGameStarted, ["command", command]);
+					// Never echo the admin password back
+					var commandName = command.StartsWith("admin ", StringComparison.Ordinal) ? "admin" : command;
+					server.SendFluentMessageTo(conn, StateUnchangedGameStarted, ["command", commandName]);
 					return false;
 				}
 				else if (client.State == Session.ClientState.Ready && !(command.StartsWith("state", StringComparison.Ordinal) || command == "startgame"))
@@ -898,27 +909,55 @@ namespace OpenRA.Mods.Common.Server
 			}
 		}
 
+		static bool PasswordMatches(string attempt, string expected)
+		{
+			// Hashing first gives equal length inputs, so the comparison time doesn't depend on the password
+			return CryptographicOperations.FixedTimeEquals(
+				SHA256.HashData(Encoding.UTF8.GetBytes(attempt)),
+				SHA256.HashData(Encoding.UTF8.GetBytes(expected)));
+		}
+
 		static bool AdminAuth(S server, Connection conn, Session.Client client, string s)
 		{
 			lock (server.LobbyInfoLock)
 			{
-				if (string.IsNullOrEmpty(server.Settings.AdminPassword))
+				if (string.IsNullOrWhiteSpace(server.Settings.AdminPassword))
 				{
 					server.SendFluentMessageTo(conn, AdminAuthWrong);
 					return true;
 				}
 
-				// Use LastIndexOf so passwords containing spaces work correctly
+				// Failures are tracked per address, so reconnecting doesn't reset them
+				var address = ((IPEndPoint)conn.EndPoint).Address;
+				var now = Environment.TickCount64;
+
+				// Drop expired entries, so the dictionary doesn't keep growing
+				foreach (var expired in server.AdminAuthAttempts.Where(kv => kv.Value.ExpiresAt <= now).Select(kv => kv.Key).ToList())
+					server.AdminAuthAttempts.Remove(expired);
+
+				server.AdminAuthAttempts.TryGetValue(address, out var attempts);
+				if (attempts.Failures >= AdminAuthMaxFailures)
+				{
+					server.SendFluentMessageTo(conn, AdminAuthLocked);
+					return true;
+				}
+
+				// The input is "<password> [0|1]". Compare whole variants, so that passwords may contain spaces
 				var input = s.Trim();
-				var lastSpace = input.LastIndexOf(' ');
-				var passwordAttempt = lastSpace >= 0 ? input[..lastSpace].Trim() : input;
-				var shouldResetOthers = lastSpace >= 0 && input[(lastSpace + 1)..].Trim() == "1";
-
-				if (passwordAttempt != server.Settings.AdminPassword)
+				var password = server.Settings.AdminPassword.Trim();
+				var shouldResetOthers = PasswordMatches(input, password + " 1");
+				if (!shouldResetOthers && !PasswordMatches(input, password) && !PasswordMatches(input, password + " 0"))
 				{
+					var failures = attempts.Failures + 1;
+					server.AdminAuthAttempts[address] = (failures, now + AdminAuthLockoutMilliseconds);
+					if (failures == AdminAuthMaxFailures)
+						Log.Write("server", $"Too many failed admin logins from {address}, temporarily locked.");
+
 					server.SendFluentMessageTo(conn, AdminAuthWrong);
 					return true;
 				}
+
+				server.AdminAuthAttempts.Remove(address);
 
 				var lobbyClient = server.LobbyInfo.Clients.FirstOrDefault(c => c.Index == client.Index);
 				if (lobbyClient == null)
@@ -1055,68 +1094,83 @@ namespace OpenRA.Mods.Common.Server
 
 		static bool GrantAdmin(S server, Connection conn, Session.Client client, string s)
 		{
-			if (!client.IsAdmin)
+			lock (server.LobbyInfoLock)
 			{
-				server.SendFluentMessageTo(conn, NoTransferAdmin);
+				if (!client.IsAdmin)
+				{
+					server.SendFluentMessageTo(conn, NoTransferAdmin);
+					return true;
+				}
+
+				var targetConn = Exts.TryParseInt32Invariant(s, out var targetId)
+					? server.Conns.SingleOrDefault(c => server.GetClient(c)?.Index == targetId) : null;
+
+				if (targetConn == null)
+				{
+					server.SendFluentMessageTo(conn, EmptySlot);
+					return true;
+				}
+
+				var targetClient = server.GetClient(targetConn);
+				if (targetClient.IsAdmin)
+				{
+					server.SendFluentMessageTo(conn, AdminGrantAlready);
+					return true;
+				}
+
+				targetClient.IsAdmin = true;
+				server.SyncLobbyClients();
+				server.SendFluentMessage(AdminGranted, "player", targetClient.Name);
+				Log.Write("server", $"{client.Name} granted admin to {targetClient.Name}.");
 				return true;
 			}
-
-			var targetConn = Exts.TryParseInt32Invariant(s, out var targetId)
-				? server.Conns.SingleOrDefault(c => server.GetClient(c)?.Index == targetId) : null;
-
-			if (targetConn == null)
-			{
-				server.SendFluentMessageTo(conn, EmptySlot);
-				return true;
-			}
-
-			var targetClient = server.GetClient(targetConn);
-			if (targetClient.IsAdmin)
-			{
-				server.SendFluentMessageTo(conn, AdminGrantAlready);
-				return true;
-			}
-
-			targetClient.IsAdmin = true;
-			server.SyncLobbyClients();
-			server.SendFluentMessage(AdminGranted, "player", targetClient.Name);
-			Log.Write("server", $"{client.Name} granted admin to {targetClient.Name}.");
-			return true;
 		}
 
 		static bool RevokeAdmin(S server, Connection conn, Session.Client client, string s)
 		{
-			if (!client.IsAdmin)
+			lock (server.LobbyInfoLock)
 			{
-				server.SendFluentMessageTo(conn, NoTransferAdmin);
+				if (!client.IsAdmin)
+				{
+					server.SendFluentMessageTo(conn, NoTransferAdmin);
+					return true;
+				}
+
+				var targetConn = Exts.TryParseInt32Invariant(s, out var targetId)
+					? server.Conns.SingleOrDefault(c => server.GetClient(c)?.Index == targetId) : null;
+
+				if (targetConn == null)
+				{
+					server.SendFluentMessageTo(conn, EmptySlot);
+					return true;
+				}
+
+				var targetClient = server.GetClient(targetConn);
+
+				if (!targetClient.IsAdmin)
+					return true;
+
+				// Prevent removing the last admin
+				// Shouldnt be possible, but just to be on very safe side
+				var adminCount = server.LobbyInfo.Clients.Count(c => c.IsAdmin && c.Bot == null);
+				if (adminCount <= 1)
+				{
+					server.SendFluentMessageTo(conn, AdminRevokeLastAdmin);
+					return true;
+				}
+
+				targetClient.IsAdmin = false;
+
+				// Hand the revoked admin's bots over to a remaining admin
+				var controller = client.IsAdmin ? client : server.LobbyInfo.Clients.First(c => c.IsAdmin && c.Bot == null);
+				foreach (var bot in server.LobbyInfo.Clients.Where(c => c.Bot != null && c.BotControllerClientIndex == targetClient.Index))
+					bot.BotControllerClientIndex = controller.Index;
+
+				server.SyncLobbyClients();
+				server.SendFluentMessage(AdminRevoked, "player", targetClient.Name);
+				Log.Write("server", $"{client.Name} revoked admin from {targetClient.Name}.");
 				return true;
 			}
-
-			var targetConn = Exts.TryParseInt32Invariant(s, out var targetId)
-				? server.Conns.SingleOrDefault(c => server.GetClient(c)?.Index == targetId) : null;
-
-			if (targetConn == null)
-			{
-				server.SendFluentMessageTo(conn, EmptySlot);
-				return true;
-			}
-
-			var targetClient = server.GetClient(targetConn);
-
-			// Prevent removing the last admin
-			// Shouldnt be possible, but just to be on very safe side
-			var adminCount = server.LobbyInfo.Clients.Count(c => c.IsAdmin && c.Bot == null);
-			if (adminCount <= 1)
-			{
-				server.SendFluentMessageTo(conn, AdminRevokeLastAdmin);
-				return true;
-			}
-
-			targetClient.IsAdmin = false;
-			server.SyncLobbyClients();
-			server.SendFluentMessage(AdminRevoked, "player", targetClient.Name);
-			Log.Write("server", $"{client.Name} revoked admin from {targetClient.Name}.");
-			return true;
 		}
 
 		static bool MakeSpectator(S server, Connection conn, Session.Client client, string s)

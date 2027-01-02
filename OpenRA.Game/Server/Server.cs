@@ -121,6 +121,9 @@ namespace OpenRA.Server
 		public readonly List<Connection> Conns = [];
 
 		public readonly Lock LobbyInfoLock = new();
+
+		// Failed admin logins per address. Guarded by LobbyInfoLock.
+		public readonly Dictionary<IPAddress, (int Failures, long ExpiresAt)> AdminAuthAttempts = [];
 		public Session LobbyInfo;
 		public ServerSettings Settings;
 		public ModData ModData;
@@ -1023,8 +1026,10 @@ namespace OpenRA.Server
 					{
 						if (!InterpretCommand(o.TargetString, conn))
 						{
-							Log.Write("server", $"Unknown server command: {o.TargetString}");
-							SendFluentMessageTo(conn, UnknownServerCommand, ["command", o.TargetString]);
+							// Never log or echo the admin password
+							var command = o.TargetString.StartsWith("admin ", StringComparison.Ordinal) ? "admin" : o.TargetString;
+							Log.Write("server", $"Unknown server command: {command}");
+							SendFluentMessageTo(conn, UnknownServerCommand, ["command", command]);
 						}
 
 						break;
@@ -1254,7 +1259,6 @@ namespace OpenRA.Server
 				// we run the same re-election here for every server type. On non-dedicated
 				// this naturally falls back to the host, since they hold the lowest index.
 				if (dropClient.IsAdmin && State == ServerState.WaitingPlayers)
-
 				{
 					// Remove any bots controlled by the admin
 					LobbyInfo.Clients.RemoveAll(c => c.Bot != null && c.BotControllerClientIndex == toDrop.PlayerIndex);
