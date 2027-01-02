@@ -113,7 +113,13 @@ namespace OpenRA.Server
 				}
 
 				modData.Dispose();
-				savedLobbyOptions = server.LobbyInfo.GlobalSettings.LobbyOptions;
+
+				if (settings.PreserveLobbyOptions)
+				{
+					lock (server.LobbyInfoLock)
+						savedLobbyOptions = server.LobbyInfo.GlobalSettings.LobbyOptions;
+				}
+
 				WriteLineWithTimeStamp("Starting a new server instance...");
 			}
 		}

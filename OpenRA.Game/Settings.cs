@@ -115,6 +115,9 @@ namespace OpenRA
 		[Desc("Starts the game with a default map. Input as hash that can be obtained by the utility.")]
 		public string Map = null;
 
+		[Desc("For dedicated servers only, keep the lobby options of the previous game when the server restarts.")]
+		public bool PreserveLobbyOptions = false;
+
 		[Desc("Takes a comma separated list of IP addresses that are not allowed to join.")]
 		public FrozenSet<string> Ban = [];
 

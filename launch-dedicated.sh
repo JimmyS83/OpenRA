@@ -24,6 +24,7 @@ ProfileIDBlacklist="${ProfileIDBlacklist:-""}"
 ProfileIDWhitelist="${ProfileIDWhitelist:-""}"
 
 EnableSingleplayer="${EnableSingleplayer:-"False"}"
+PreserveLobbyOptions="${PreserveLobbyOptions:-"False"}"
 EnableSyncReports="${EnableSyncReports:-"False"}"
 EnableGeoIP="${EnableGeoIP:-"True"}"
 EnableLintChecks="${EnableLintChecks:-"True"}"
@@ -37,6 +38,7 @@ while true; do
      dotnet "${ENGINEDIR}/bin/OpenRA.Server.dll" Engine.EngineDir=".." Game.Mod="$Mod" \
      Server.Name="$Name" \
      Server.Map="$Map" \
+     Server.PreserveLobbyOptions="$PreserveLobbyOptions" \
      Server.ListenPort="$ListenPort" \
      Server.AdvertiseOnline="$AdvertiseOnline" \
      Server.AdvertiseOnLocalNetwork="$AdvertiseOnLocalNetwork" \
