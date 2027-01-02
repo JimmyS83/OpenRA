@@ -223,10 +223,7 @@ namespace OpenRA.Mods.Common.Widgets.Logic
 			uiScaleDropdown.GetText = () => uiScaleLabel.Update(graphicSettings.UIScale);
 
 			var minResolution = viewportSizes.MinEffectiveResolution;
-
-			// Use physical pixels (SurfaceSize) so OS DPI Scale != 100% does not disable the UI scale option
-			var resolution = Game.Renderer.SurfaceSize;
-
+			var resolution = Game.Renderer.Resolution;
 			var disableUIScale = world.Type != WorldType.Shellmap ||
 				resolution.Width * graphicSettings.UIScale < 1.25f * minResolution.Width ||
 				resolution.Height * graphicSettings.UIScale < 1.25f * minResolution.Height;
@@ -572,9 +569,7 @@ namespace OpenRA.Mods.Common.Widgets.Logic
 			}
 
 			var viewportSizes = Game.ModData.GetOrCreate<WorldViewportSizes>();
-
-			// Use physical pixels (SurfaceSize) so UI scale option is available also for users using OS DPI Scale != 100%
-			var maxScales = Game.Renderer.SurfaceSize.ToVector2() / viewportSizes.MinEffectiveResolution.ToVector2();
+			var maxScales = Game.Renderer.NativeResolution.ToVector2() / viewportSizes.MinEffectiveResolution.ToVector2();
 			var maxScale = Math.Min(maxScales.X, maxScales.Y);
 
 			var validScales = new[] { 1f, 1.25f, 1.5f, 1.75f, 2f }.Where(x => x <= maxScale);
